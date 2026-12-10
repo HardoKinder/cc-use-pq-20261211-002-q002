@@ -48,6 +48,38 @@ export function contract() {
   };
 }
 
+/**
+ * Two test wells share the local label "EastEnd"; only a physical reference
+ * tells them apart. PipeA is the one already confirmed by an earlier photo
+ * survey; PipeC is the neighbouring well whose registry is complete.
+ */
+export function wellContract() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const value: any = contract();
+  value.pipes = [
+    { id: "PipeA", reference: "CollarA", labels: ["EastEnd"], length: 120,
+      zones: [{ zone: "Arch", from: 0, to: 100, witnesses: 1 }] },
+    { id: "PipeC", reference: "CollarC", labels: ["EastEnd"], length: 120,
+      zones: [{ zone: "Arch", from: 0, to: 100, witnesses: 1 }] },
+  ];
+  value.devices = [
+    { device: "Scout", pipes: ["PipeA"], from: 0, to: 25 },
+    { device: "Probe", pipes: ["PipeC"], from: 0, to: 25 },
+  ];
+  value.observers = [
+    { observer: "Glass", team: "Blue", pipes: ["PipeA", "PipeC"] },
+    { observer: "Mirror", team: "Gold", pipes: ["PipeA", "PipeC"] },
+  ];
+  return value;
+}
+
+export function attestation(id: string, leg: string, item: string, target: string,
+  from: number, to: number, kind: "reference" | "label" = "reference") {
+  return kind === "reference"
+    ? { attestation: id, leg, item, reference: target, from, to }
+    : { attestation: id, leg, item, label: target, from, to };
+}
+
 export function witness(id: string, leg: string, item: string, observer: string, from: number, to: number) {
   return { id, observer, leg, item, from, to, observed: 15, delivered: 18, state: "confirmed" };
 }

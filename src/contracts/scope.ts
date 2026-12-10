@@ -2,6 +2,8 @@ import { byKey, collect, integer, label, mapFields, sorted } from "./scalar.js";
 
 export interface Track {
   id: string;
+  reference?: string;
+  labels: string[];
   length: number;
   zones: Zone[];
 }
@@ -27,11 +29,21 @@ export interface Scope {
   pipes: Map<string, Track>;
   devices: Map<string, Device>;
   observers: Map<string, Observer>;
+  /** Physical reference to the pipes that register it. */
+  references: Map<string, string[]>;
+  /** Local label to the pipes that carry it; deliberately not unique. */
+  labels: Map<string, string[]>;
 }
 
 function pipe(raw: unknown): Track {
-  const data = mapFields(raw, ["id", "length", "zones"], "pipe");
+  const data = mapFields(raw, ["id", "reference", "labels", "length", "zones"], "pipe");
   const length = integer(data.length, "pipe length", 1);
+  const reference = data.reference === undefined ? undefined : label(data.reference, "physical reference");
+  const labels = data.labels === undefined ? [] : collect(data.labels, 200,
+    value => label(value, "local label"));
+  if (new Set(labels).size !== labels.length) {
+    throw new Error("pipe repeats a local label");
+  }
   const zones = collect(data.zones, 500, raw => {
     const entry = mapFields(raw, ["zone", "from", "to", "witnesses"], "pipe zone");
     const from = integer(entry.from, "zone start", 0, length - 1);
@@ -47,7 +59,7 @@ function pipe(raw: unknown): Track {
   if (zones.length === 0) {
     throw new Error("pipe has no review zones");
   }
-  return { id: label(data.id, "pipe"), length, zones };
+  return { id: label(data.id, "pipe"), reference, labels, length, zones };
 }
 
 function access(raw: unknown, pipes: Map<string, Track>) {
@@ -65,6 +77,26 @@ export function scope(raw: unknown): Scope {
     throw new Error("invalid survey scope format");
   }
   const pipes = byKey(collect(data.pipes, 400, pipe), value => value.id);
+  const references = new Map<string, string[]>();
+  const labels = new Map<string, string[]>();
+  for (const track of pipes.values()) {
+    if (track.reference) {
+      const list = references.get(track.reference) ?? [];
+      list.push(track.id);
+      references.set(track.reference, list);
+    }
+    for (const name of track.labels) {
+      const list = labels.get(name) ?? [];
+      list.push(track.id);
+      labels.set(name, list);
+    }
+  }
+  for (const list of references.values()) {
+    list.sort(sorted);
+  }
+  for (const list of labels.values()) {
+    list.sort(sorted);
+  }
   const devices = byKey(collect(data.devices, 1000, raw => {
     const row = mapFields(raw, ["device", "pipes", "from", "to"], "device");
     const from = integer(row.from, "calibration begins");
@@ -76,5 +108,5 @@ export function scope(raw: unknown): Scope {
     return { observer: label(row.observer, "observer"), team: label(row.team, "team"),
       pipes: access(row.pipes, pipes) };
   }), value => value.observer);
-  return { edition: label(data.edition, "survey edition"), pipes, devices, observers };
+  return { edition: label(data.edition, "survey edition"), pipes, devices, observers, references, labels };
 }

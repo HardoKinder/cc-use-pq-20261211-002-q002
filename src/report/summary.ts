@@ -7,10 +7,12 @@ type Categories = {
   noImage: number;
   insufficientWitnesses: number;
   contradictoryEvidence: number;
+  undetermined: number;
 };
 
 function categories(): Categories {
-  return { complete: 0, noMeasurement: 0, noImage: 0, insufficientWitnesses: 0, contradictoryEvidence: 0 };
+  return { complete: 0, noMeasurement: 0, noImage: 0, insufficientWitnesses: 0, contradictoryEvidence: 0,
+    undetermined: 0 };
 }
 
 export async function summary(archive: string, selectedPipe?: string) {
@@ -44,6 +46,9 @@ export async function summary(archive: string, selectedPipe?: string) {
           break;
         case "contradictory_evidence":
           totals.contradictoryEvidence += distance;
+          break;
+        case "undetermined":
+          totals.undetermined += distance;
       }
     }
     byPipe.set(zone.pipe, totals);

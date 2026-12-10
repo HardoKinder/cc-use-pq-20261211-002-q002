@@ -10,6 +10,7 @@
 - 来源清单列渠道名及相对路径。只读该清单目录下的相应文件。
 - 观察文件列实际采样编号、管段区间、观察及送达时刻。观察范围须落在实际记录之内。
 - `preview` 读取本期截止，`issue` 保存报告及摘要，`verify` 用原输入复验。报告不会用最新覆盖结论替换历史档。
+- 每条输入可附 `--attestations FILE`：按样本把物理参照（或本地标签）绑定到真实管井。缺省时只看来源登记。
 - `evidence` 回读采样字节，`compare` 对照两期空间覆盖和所用凭据，`summary` 汇总待复查范围。
 - `dossier` 汇编指定且足证的区域； `followup` 计算可安排的复查范围； `spot-check` 匹配报告与单独的现场核对记载。三类凭据可以分别签出并复验。
 
@@ -25,4 +26,17 @@
 
 类型之后依次为巡检段编号、序号、发生分钟、收到分钟。采样渠道为 `image` 或 `measurement`，结果为 `usable` 或 `obscured`。收齐并确认 `complete` 的段才参与覆盖判定，其它状态仍保留在相应的管段报告。覆盖一处所需的图像、测量和独立观察均需足证。原始字节位置跨行、跨编码字符依然指向同一来件。
 
-合成文件示例见 `tests/fixtures.ts`，独立核对和后续计划的例子见 `tests/secondary.test.ts`。
+### 本地标签、物理参照与校证
+
+多个试验管井可能各带同名本地标签（例如都叫 `EastEnd`），来源登记也没有统一标号，因此**本地标签本身不足以确定管井**。
+
+- 测试范围中每个管段可给出 `reference`（物理参照，如井口标识）与 `labels`（该井使用的本地标签）。参照可唯一归到一段；同名标签可出现在多段。
+- 校证文件格式为 `survey-attestation/1`，`attestations` 每项含 `attestation`（标记编号）、`leg`、`item`、`from`、`to`，并在 `reference` 或 `label` 中**恰好给出一项**。校证按样本绑定，只覆盖开头一段的校证同样确定整条样本。
+- 同一区间内，测量与图像只有在落到**同一确切管井**时才配对成 `covered`：
+  - 两者都指向同一物理参照 → 该参照所登记的管段被覆盖。
+  - 本地标签被多个管段共用、参照登记不唯一、或样本的校证彼此不一致 → 记 `undetermined`（存在两个有效候选，不下结论），也不会因此把另一个管井齐备的覆盖改判。
+  - 已确定属于本井的样本被标为 `obscured`、或有冲突回执 → 记 `contradictory_evidence`。
+  - 完全没有校证时沿用来源登记（`marks` 为 `declared`），保持旧行为。
+- 报告中的每份选中证据记录 `reference` 与 `marks`（实际用到的校证标记），`spot-check` 的核对条目可带 `reference`：读回可指出用了哪一份源标记，换成另一管井的同名记录会得到 `replaced_reference`。
+
+合成文件示例见 `tests/fixtures.ts`，独立核对和后续计划的例子见 `tests/secondary.test.ts`，参照配对与校证见 `tests/references.test.ts` 与 `tests/attestations.test.ts`。

@@ -11,6 +11,8 @@ interface Check {
   to: number;
   image: string;
   metric: string;
+  /** Physical reference the inspector read for this patch, when recorded. */
+  reference?: string;
   observed: number;
   received: number;
   result: "agrees" | "different";
@@ -22,17 +24,21 @@ interface Inspector {
 
 function parseCheck(raw: unknown): Check {
   const row = mapFields(raw, ["check", "inspector", "pipe", "zone", "from", "to", "image", "metric",
-    "observed", "received", "result"], "physical spot check");
+    "reference", "observed", "received", "result"], "physical spot check");
   if (row.result !== "agrees" && row.result !== "different") {
     throw new Error("invalid spot check disposition");
   }
   const from = integer(row.from, "start of spot check");
   const observed = integer(row.observed, "observed minute");
-  return { check: label(row.check, "inspection receipt"), inspector: label(row.inspector, "inspector"),
+  const check: Check = { check: label(row.check, "inspection receipt"), inspector: label(row.inspector, "inspector"),
     pipe: label(row.pipe, "pipe"), zone: label(row.zone, "zone"), from,
     to: integer(row.to, "end of spot check", from + 1), image: label(row.image, "image"),
-    metric: label(row.metric, "measurement"), observed,
-    received: integer(row.received, "receipt minute", observed), result: row.result };
+    metric: label(row.metric, "measurement"),
+    observed, received: integer(row.received, "receipt minute", observed), result: row.result };
+  if (row.reference !== undefined) {
+    check.reference = label(row.reference, "physical reference");
+  }
+  return check;
 }
 
 function inspectors(raw: unknown) {
@@ -58,24 +64,54 @@ interface Result {
   zone: string;
   from: number;
   to: number;
-  state: "verified" | "conflict" | "outside_scope" | "missing_coverage" | "replaced_sample" | "manual_difference";
+  state: "verified" | "conflict" | "outside_scope" | "missing_coverage" | "replaced_sample" |
+    "replaced_reference" | "manual_difference";
+  /** Which attested source marker each selected sample used, for readback. */
+  marks?: { image?: string[]; measurement?: string[] };
+  reference?: string;
 }
 
-function inspect(entry: Check, zone: Finding | undefined, permitted: boolean): Result["state"] {
+function inspect(entry: Check, zone: Finding | undefined, permitted: boolean): Pick<Result, "state" |
+  "marks" | "reference"> {
   if (!zone || !permitted || entry.from < zone.from || entry.to > zone.to) {
-    return "outside_scope";
+    return { state: "outside_scope" };
   }
   const pieces = zone.pieces.filter(piece => piece.from < entry.to && entry.from < piece.to);
   if (pieces.length === 0 || pieces.some(piece => piece.state !== "covered")) {
-    return "missing_coverage";
+    return { state: "missing_coverage" };
   }
   if (pieces.some(piece => piece.image?.item !== entry.image || piece.measurement?.item !== entry.metric)) {
-    return "replaced_sample";
+    return { state: "replaced_sample" };
+  }
+  const picks = pieces.filter(piece => piece.image?.reference !== undefined ||
+    piece.measurement?.reference !== undefined);
+  const references = [...new Set(picks.flatMap(piece =>
+    [piece.image?.reference, piece.measurement?.reference].filter((value): value is string => !!value)))];
+  if (references.length > 1) {
+    // The patch itself mixes two physical references; it cannot be one well.
+    return { state: "replaced_reference" };
+  }
+  const reference = references[0];
+  if (entry.reference !== undefined && reference !== undefined && entry.reference !== reference) {
+    return { state: "replaced_reference" };
+  }
+  const marks: NonNullable<Result["marks"]> = {};
+  const imageMarks = [...new Set(pieces.flatMap(piece => piece.image?.marks ?? []))].sort(sorted);
+  const measureMarks = [...new Set(pieces.flatMap(piece => piece.measurement?.marks ?? []))].sort(sorted);
+  if (imageMarks.length) {
+    marks.image = imageMarks;
+  }
+  if (measureMarks.length) {
+    marks.measurement = measureMarks;
+  }
+  const base: Pick<Result, "marks"> & { reference?: string } = { marks };
+  if (reference !== undefined) {
+    base.reference = reference;
   }
   if (entry.result === "different") {
-    return "manual_difference";
+    return { state: "manual_difference", ...base };
   }
-  return "verified";
+  return { state: "verified", ...base };
 }
 
 export async function siteCheck(report: string, packet: string, cutoff: number) {
@@ -109,9 +145,18 @@ export async function siteCheck(report: string, packet: string, cutoff: number) 
     const first = entries[0];
     const semantic = ({ received: _minute, ...row }: Check) => digest(row);
     const id = first.pipe + "/" + first.zone;
-    const state = entries.some(item => semantic(item) !== semantic(first)) ? "conflict"
+    const outcome = entries.some(item => semantic(item) !== semantic(first))
+      ? { state: "conflict" as const }
       : inspect(first, zones.get(id), !!permitted.get(first.inspector)?.jurisdiction.includes(first.pipe));
-    results.push({ check: key, pipe: first.pipe, zone: first.zone, from: first.from, to: first.to, state });
+    const row: Result = { check: key, pipe: first.pipe, zone: first.zone, from: first.from,
+      to: first.to, state: outcome.state };
+    if ("marks" in outcome && outcome.marks && Object.keys(outcome.marks).length) {
+      row.marks = outcome.marks;
+    }
+    if ("reference" in outcome && outcome.reference !== undefined) {
+      row.reference = outcome.reference;
+    }
+    results.push(row);
   }
   return { format: "survey-spot-report/1", audit: archive.checksum, cutoff, packet: digest(raw),
     results, ignored: ignored.sort((a, b) => sorted(a.check, b.check)) };

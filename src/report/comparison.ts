@@ -13,7 +13,8 @@ type Difference = {
 
 function signatures(piece?: Piece) {
   return [piece?.image ?? null, piece?.measurement ?? null].map(value => value
-    ? [value.leg, value.item, value.device, value.origin, value.witnesses] : null);
+    ? [value.leg, value.item, value.device, value.origin, value.witnesses,
+      value.reference ?? null, value.marks] : null);
 }
 
 function rangeChanges(old: Finding | undefined, next: Finding | undefined) {

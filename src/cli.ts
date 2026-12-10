@@ -41,8 +41,11 @@ function opts(args: string[]) {
     return action();
   }
   function inputs(): Inputs {
-    return { scope: path("scope"), sources: path("sources"), observations: path("observations"),
+    const base: Inputs = { scope: path("scope"), sources: path("sources"), observations: path("observations"),
       width: digit(get("width", "8192"), "read width", 1, 65536) };
+    // Attestations are optional; only touch the flag set when it was supplied.
+    const attestations = set.has("--attestations") ? resolve(get("attestations")) : undefined;
+    return attestations === undefined ? base : { ...base, attestations };
   }
   return { get, path, result, inputs };
 }
@@ -52,7 +55,7 @@ async function main(args: string[]) {
   const { get, path, result, inputs } = opts(options);
   if (name === "help" || name === "--help") {
     return result(() => ({
-      inputs: ["--scope FILE", "--sources FILE", "--observations FILE", "--width BYTES"],
+      inputs: ["--scope FILE", "--sources FILE", "--observations FILE", "--attestations FILE", "--width BYTES"],
       commands: {
         preview: "--at MINUTE",
         issue: "--at MINUTE --out ARCHIVE",
