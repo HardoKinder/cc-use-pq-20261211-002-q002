@@ -11,6 +11,8 @@ interface Check {
   to: number;
   image: string;
   metric: string;
+  imageLeg?: string;
+  metricLeg?: string;
   observed: number;
   received: number;
   result: "agrees" | "different";
@@ -22,17 +24,24 @@ interface Inspector {
 
 function parseCheck(raw: unknown): Check {
   const row = mapFields(raw, ["check", "inspector", "pipe", "zone", "from", "to", "image", "metric",
-    "observed", "received", "result"], "physical spot check");
+    "imageLeg", "metricLeg", "observed", "received", "result"], "physical spot check");
   if (row.result !== "agrees" && row.result !== "different") {
     throw new Error("invalid spot check disposition");
   }
   const from = integer(row.from, "start of spot check");
   const observed = integer(row.observed, "observed minute");
-  return { check: label(row.check, "inspection receipt"), inspector: label(row.inspector, "inspector"),
+  const parsed: Check = { check: label(row.check, "inspection receipt"), inspector: label(row.inspector, "inspector"),
     pipe: label(row.pipe, "pipe"), zone: label(row.zone, "zone"), from,
     to: integer(row.to, "end of spot check", from + 1), image: label(row.image, "image"),
     metric: label(row.metric, "measurement"), observed,
     received: integer(row.received, "receipt minute", observed), result: row.result };
+  if (row.imageLeg !== undefined) {
+    parsed.imageLeg = label(row.imageLeg, "image source leg");
+  }
+  if (row.metricLeg !== undefined) {
+    parsed.metricLeg = label(row.metricLeg, "measurement source leg");
+  }
+  return parsed;
 }
 
 function inspectors(raw: unknown) {
@@ -52,30 +61,62 @@ function inspectors(raw: unknown) {
 
 type Data = Awaited<ReturnType<typeof saved>>["report"];
 type Finding = Data["zones"][number];
+interface SourceMarker {
+  leg: string;
+  item: string;
+}
 interface Result {
   check: string;
   pipe: string;
   zone: string;
   from: number;
   to: number;
-  state: "verified" | "conflict" | "outside_scope" | "missing_coverage" | "replaced_sample" | "manual_difference";
+  state: "verified" | "conflict" | "outside_scope" | "missing_coverage" | "replaced_sample" | "manual_difference" |
+    "undetermined";
+  sources?: { image: SourceMarker[]; measurement: SourceMarker[] };
+}
+interface Inspection {
+  state: Result["state"];
+  sources?: { image: SourceMarker[]; measurement: SourceMarker[] };
 }
 
-function inspect(entry: Check, zone: Finding | undefined, permitted: boolean): Result["state"] {
+function markers(pieces: Finding["pieces"], channel: "image" | "measurement") {
+  const found = new Map<string, SourceMarker>();
+  for (const piece of pieces) {
+    const used = piece[channel];
+    if (used) {
+      found.set(used.leg + "/" + used.item, { leg: used.leg, item: used.item });
+    }
+  }
+  return [...found.values()].sort((a, b) => sorted(a.leg, b.leg) || sorted(a.item, b.item));
+}
+
+function inspect(entry: Check, zone: Finding | undefined, permitted: boolean): Inspection {
   if (!zone || !permitted || entry.from < zone.from || entry.to > zone.to) {
-    return "outside_scope";
+    return { state: "outside_scope" };
   }
   const pieces = zone.pieces.filter(piece => piece.from < entry.to && entry.from < piece.to);
-  if (pieces.length === 0 || pieces.some(piece => piece.state !== "covered")) {
-    return "missing_coverage";
+  if (pieces.length === 0) {
+    return { state: "missing_coverage" };
   }
-  if (pieces.some(piece => piece.image?.item !== entry.image || piece.measurement?.item !== entry.metric)) {
-    return "replaced_sample";
+  if (pieces.some(piece => piece.state === "undetermined")) {
+    return { state: "undetermined" };
+  }
+  if (pieces.some(piece => piece.state !== "covered")) {
+    return { state: "missing_coverage" };
+  }
+  const sources = { image: markers(pieces, "image"), measurement: markers(pieces, "measurement") };
+  const replaced = pieces.some(piece =>
+    piece.image!.item !== entry.image || piece.measurement!.item !== entry.metric ||
+    (entry.imageLeg !== undefined && piece.image!.leg !== entry.imageLeg) ||
+    (entry.metricLeg !== undefined && piece.measurement!.leg !== entry.metricLeg));
+  if (replaced) {
+    return { state: "replaced_sample", sources };
   }
   if (entry.result === "different") {
-    return "manual_difference";
+    return { state: "manual_difference", sources };
   }
-  return "verified";
+  return { state: "verified", sources };
 }
 
 export async function siteCheck(report: string, packet: string, cutoff: number) {
@@ -109,9 +150,14 @@ export async function siteCheck(report: string, packet: string, cutoff: number) 
     const first = entries[0];
     const semantic = ({ received: _minute, ...row }: Check) => digest(row);
     const id = first.pipe + "/" + first.zone;
-    const state = entries.some(item => semantic(item) !== semantic(first)) ? "conflict"
+    const outcome: Inspection = entries.some(item => semantic(item) !== semantic(first)) ? { state: "conflict" }
       : inspect(first, zones.get(id), !!permitted.get(first.inspector)?.jurisdiction.includes(first.pipe));
-    results.push({ check: key, pipe: first.pipe, zone: first.zone, from: first.from, to: first.to, state });
+    const result: Result = { check: key, pipe: first.pipe, zone: first.zone, from: first.from, to: first.to,
+      state: outcome.state };
+    if (outcome.sources) {
+      result.sources = outcome.sources;
+    }
+    results.push(result);
   }
   return { format: "survey-spot-report/1", audit: archive.checksum, cutoff, packet: digest(raw),
     results, ignored: ignored.sort((a, b) => sorted(a.check, b.check)) };

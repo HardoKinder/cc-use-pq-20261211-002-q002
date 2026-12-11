@@ -23,7 +23,8 @@ interface SelectedEvidence {
 interface Piece {
   from: number;
   to: number;
-  state: "covered" | "no_measurement" | "no_image" | "insufficient_witnesses" | "contradictory_evidence";
+  state: "covered" | "no_measurement" | "no_image" | "insufficient_witnesses" | "contradictory_evidence" |
+    "undetermined";
   measurement?: SelectedEvidence;
   image?: SelectedEvidence;
 }
@@ -72,6 +73,8 @@ function orderCandidate(a: Candidate, b: Candidate) {
 
 function select(list: Candidate[], from: number, to: number, scope: Scope, needed: number) {
   let contradictory = false;
+  let tied = false;
+  let evidence: SelectedEvidence | undefined;
   for (const row of list.sort(orderCandidate)) {
     const witnesses = row.observations.filter(vote => vote.from <= from && vote.to >= to);
     if (row.contested || row.sample.outcome !== "usable" || witnesses.some(vote => vote.state === "obscured")) {
@@ -87,11 +90,15 @@ function select(list: Candidate[], from: number, to: number, scope: Scope, neede
       }
     }
     if (distinct.size >= needed) {
-      return { contradictory, evidence: { leg: row.leg.id, item: row.sample.item,
-        device: row.leg.device, origin: row.sample.span, witnesses: [...distinct.values()].sort(sorted) } };
+      if (evidence) {
+        tied = true;
+      } else {
+        evidence = { leg: row.leg.id, item: row.sample.item,
+          device: row.leg.device, origin: row.sample.span, witnesses: [...distinct.values()].sort(sorted) };
+      }
     }
   }
-  return { contradictory, evidence: undefined };
+  return { contradictory, tied, evidence: tied ? undefined : evidence };
 }
 
 function boundaries(zone: Zone, range: Candidate[]) {
@@ -135,6 +142,7 @@ function scan(track: Track, zone: Zone, list: Candidate[], scope: Scope): Findin
     } else {
       const state = measurements.length === 0 ? "no_measurement"
         : images.length === 0 ? "no_image"
+        : measurement.tied || image.tied ? "undetermined"
         : measurement.contradictory || image.contradictory ? "contradictory_evidence" : "insufficient_witnesses";
       pieces.push({ ...base, state });
     }
